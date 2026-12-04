@@ -5,8 +5,11 @@
 //   48 input channels   simulator -> DAW  (WING "USB out" 1..48)
 //   44.1 kHz / 48 kHz, float32 interleaved.
 // Audio is exchanged with the wing-sim daemon through ShmLink (POSIX shm).
-// Without a live daemon the device loops output back to input; switching
-// between the two is crossfaded (see ShmLink.hpp).
+// The device is published only while a wing-sim daemon is attached (fresh
+// heartbeat in the segment): see DevicePresence. While it is listed and the
+// daemon stalls or restarts, the device loops output back to input; switching
+// between the two is crossfaded (see ShmLink.hpp). AlwaysVisible in the config
+// (Config.hpp) keeps it listed without a daemon, as a plain loopback device.
 //
 // Latency reporting: input(T) = source(T - inputDelay), where inputDelay is the
 // configurable window that gives the daemon time to process (Config.hpp). It
@@ -26,10 +29,14 @@
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <os/log.h>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -251,18 +258,30 @@ private:
     wingsim::ShmLink& link_;
 };
 
+// Serialises the two places that may re-map the segment (ShmLink::Revalidate):
+// HAL StartIO and the presence watcher. ioRunning is written under the mutex,
+// so the watcher never re-maps while IO threads may touch the mapping.
+struct LinkGuard
+{
+    std::mutex mutex;
+    bool ioRunning = false;
+};
+
 class WingHandler : public aspl::ControlRequestHandler, public aspl::IORequestHandler
 {
 public:
-    WingHandler(wingsim::ShmLink& link, aspl::Device*& device)
+    WingHandler(wingsim::ShmLink& link, aspl::Device*& device, LinkGuard& guard)
         : link_(link)
         , device_(device)
+        , guard_(guard)
     {
     }
 
     // Not realtime (HAL StartIO, IO is stopped): may re-map shm and log.
     OSStatus OnStartIO() override
     {
+        std::lock_guard lock(guard_.mutex);
+        guard_.ioRunning = true;
         const auto rate = static_cast<uint32_t>(
             device_ ? device_->GetNominalSampleRate() : static_cast<Float64>(kDefaultRate));
         if (link_.Revalidate(rate)) {
@@ -292,6 +311,8 @@ public:
             static_cast<unsigned long long>(s.resyncs),
             static_cast<long long>(s.minSlack == INT64_MAX ? -1 : s.minSlack),
             link_.InputDelayFrames());
+        std::lock_guard lock(guard_.mutex);
+        guard_.ioRunning = false;
     }
 
     // RT: DAW playback mix (all clients mixed by HAL) -> to_daemon ring.
@@ -326,12 +347,102 @@ public:
 private:
     wingsim::ShmLink& link_;
     aspl::Device*& device_;
+    LinkGuard& guard_;
+};
+
+// Publishes the device while a wing-sim daemon is attached and removes it from
+// the plug-in's device list when the daemon has been gone for kHideAfter, so
+// "Wing Simulator" is only offered by macOS and DAWs while it can do something.
+// Appearing is immediate; the hide delay rides out daemon restarts and
+// sample-rate rebuilds (during which the device stays, in loopback).
+//
+// A low-rate thread, started from the driver's Initialize (the HAL host is
+// known from then on, so list changes are announced). While hidden and with IO
+// stopped it also re-validates the segment once a second, because StartIO,
+// which normally does that, cannot happen on an unpublished device.
+class DevicePresence : public aspl::DriverRequestHandler
+{
+public:
+    static constexpr auto kPoll = std::chrono::milliseconds(200);
+    static constexpr auto kHideAfter = std::chrono::seconds(3);
+    static constexpr int kRevalidateEvery = 5; // polls
+
+    DevicePresence(wingsim::ShmLink& link,
+        LinkGuard& guard,
+        std::shared_ptr<aspl::Plugin> plugin,
+        std::shared_ptr<aspl::Device> device,
+        bool visible)
+        : link_(link)
+        , guard_(guard)
+        , plugin_(std::move(plugin))
+        , device_(std::move(device))
+        , visible_(visible)
+    {
+    }
+
+    OSStatus OnInitialize() override
+    {
+        if (!started_.exchange(true)) {
+            // Lives as long as the driver host process, like the driver itself.
+            std::thread([this] { Run(); }).detach();
+        }
+        return kAudioHardwareNoError;
+    }
+
+private:
+    void Run()
+    {
+        auto lastAlive = std::chrono::steady_clock::now();
+        int polls = 0;
+        for (;;) {
+            std::this_thread::sleep_for(kPoll);
+            const auto now = std::chrono::steady_clock::now();
+            if (visible_) {
+                if (link_.DaemonAlive()) {
+                    lastAlive = now;
+                } else if (now - lastAlive >= kHideAfter) {
+                    plugin_->RemoveDevice(device_);
+                    visible_ = false;
+                    polls = 0;
+                    os_log(Log(), "Wing Simulator: daemon gone, device hidden");
+                }
+                continue;
+            }
+            bool alive = link_.DaemonAlive();
+            if (!alive && ++polls % kRevalidateEvery == 0) {
+                std::lock_guard lock(guard_.mutex);
+                if (!guard_.ioRunning) {
+                    const auto rate = static_cast<uint32_t>(device_->GetNominalSampleRate());
+                    if (link_.Revalidate(rate)) {
+                        os_log(Log(),
+                            "Wing Simulator: shm %{public}s re-attached while hidden (shared=%d)",
+                            link_.Name().c_str(), link_.IsShared() ? 1 : 0);
+                    }
+                    alive = link_.DaemonAlive();
+                }
+            }
+            if (alive) {
+                plugin_->AddDevice(device_);
+                visible_ = true;
+                lastAlive = now;
+                os_log(Log(), "Wing Simulator: daemon attached, device published");
+            }
+        }
+    }
+
+    wingsim::ShmLink& link_;
+    LinkGuard& guard_;
+    std::shared_ptr<aspl::Plugin> plugin_;
+    std::shared_ptr<aspl::Device> device_;
+    bool visible_; // watcher thread only after construction
+    std::atomic<bool> started_{false};
 };
 
 std::shared_ptr<aspl::Driver> CreateDriver()
 {
     static wingsim::ShmLink link;
     static aspl::Device* devicePtr = nullptr;
+    static LinkGuard guard;
 
     // Test hook: the in-process smoke test loads this bundle outside coreaudiod
     // and must not touch a live segment. Never set inside coreaudiod.
@@ -394,14 +505,27 @@ std::shared_ptr<aspl::Driver> CreateDriver()
         device->AddStreamAsync(stream);
     }
 
-    auto handler = std::make_shared<WingHandler>(link, devicePtr);
+    auto handler = std::make_shared<WingHandler>(link, devicePtr, guard);
     device->SetControlHandler(handler);
     device->SetIOHandler(handler);
 
     auto plugin = std::make_shared<aspl::Plugin>(context);
-    plugin->AddDevice(device);
-
-    return std::make_shared<aspl::Driver>(context, plugin);
+    auto driver = std::make_shared<aspl::Driver>(context, plugin);
+    if (cfg.alwaysVisible) {
+        plugin->AddDevice(device);
+        os_log(Log(), "Wing Simulator: AlwaysVisible set, device published without a daemon");
+    } else {
+        // A daemon that outlived a coreaudiod restart keeps its device from the start.
+        const bool visible = link.DaemonAlive();
+        if (visible) {
+            plugin->AddDevice(device);
+        }
+        os_log(Log(), "Wing Simulator: device %{public}s (published while wing-sim runs)",
+            visible ? "published" : "hidden");
+        driver->SetDriverHandler(
+            std::make_shared<DevicePresence>(link, guard, plugin, device, visible));
+    }
+    return driver;
 }
 
 } // namespace

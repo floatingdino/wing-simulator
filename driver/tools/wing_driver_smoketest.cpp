@@ -15,7 +15,11 @@
 //     crash (stale heartbeat); a second HAL client reading the same cycle gets
 //     identical data without speeding up the crossfade
 //
-//   wing_driver_smoketest path/to/WingSimulator.driver [--delay N]
+// The checks above run with AlwaysVisible set in the config plist. --presence
+// instead checks the default: no device until a daemon heartbeat appears in
+// the segment, hidden again a few seconds after it stops, back when it returns.
+//
+//   wing_driver_smoketest path/to/WingSimulator.driver [--delay N | --presence]
 #include "wing_shm.h"
 
 #include <CoreAudio/AudioServerPlugIn.h>
@@ -23,6 +27,7 @@
 #include <mach/mach_time.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -52,9 +57,15 @@ struct PendingChange
 std::vector<PendingChange> g_pending;
 
 // ---- fake host ----
-OSStatus HostPropertiesChanged(AudioServerPlugInHostRef, AudioObjectID, UInt32,
-    const AudioObjectPropertyAddress*)
+std::atomic<int> g_deviceListChanges{0};
+OSStatus HostPropertiesChanged(AudioServerPlugInHostRef, AudioObjectID obj, UInt32 n,
+    const AudioObjectPropertyAddress* addrs)
 {
+    for (UInt32 i = 0; i < n; i++) {
+        if (obj == kAudioObjectPlugInObject && addrs[i].mSelector == kAudioPlugInPropertyDeviceList) {
+            g_deviceListChanges++;
+        }
+    }
     return noErr;
 }
 OSStatus HostCopyFromStorage(AudioServerPlugInHostRef, CFStringRef, CFPropertyListRef* out)
@@ -211,6 +222,65 @@ struct FakeDaemon
     }
 };
 
+// Feed a daemon heartbeat (or none) until the device list has `want` entries.
+bool WaitDevices(wing_shm_header* h, bool heartbeat, size_t want, double seconds)
+{
+    for (int i = 0; i < (int)(seconds * 100); i++) {
+        if (heartbeat) {
+            WING_STORE_REL(&h->daemon_pid, (uint64_t)4242);
+            WING_STORE_REL(&h->daemon_heartbeat, mach_absolute_time());
+        }
+        if (GetVec<AudioObjectID>(kAudioObjectPlugInObject, kAudioPlugInPropertyDeviceList).size() ==
+            want) {
+            return true;
+        }
+        usleep(10000);
+    }
+    return false;
+}
+
+// Default config: the device follows the daemon heartbeat.
+int RunPresence(const char* shmName)
+{
+    Check(GetVec<AudioObjectID>(kAudioObjectPlugInObject, kAudioPlugInPropertyDeviceList).empty(),
+        "no daemon: no device published");
+    int fd = shm_open(shmName, O_RDWR, 0);
+    Check(fd >= 0, "driver created the segment while hidden");
+    if (fd < 0) return 1;
+    auto* h = static_cast<wing_shm_header*>(
+        mmap(nullptr, WING_SHM_TOTAL_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+    close(fd);
+    if (h == MAP_FAILED) return 1;
+
+    Check(WaitDevices(h, true, 1, 2.0), "daemon heartbeat: device published within 2 s");
+    Check(g_deviceListChanges.load() >= 1, "host told about the device list change");
+    auto devices = GetVec<AudioObjectID>(kAudioObjectPlugInObject, kAudioPlugInPropertyDeviceList);
+    const AudioObjectID dev = devices.empty() ? 0 : devices[0];
+    Check(GetStr(dev, kAudioObjectPropertyName) == "Wing Simulator", "device name 'Wing Simulator'");
+
+    // A short daemon outage (restart, rate rebuild) must not drop the device.
+    WING_STORE_REL(&h->daemon_heartbeat, (uint64_t)0);
+    Check(!WaitDevices(h, false, 0, 1.0), "device stays through a 1 s daemon outage");
+    Check(WaitDevices(h, true, 1, 0.5), "still published when the daemon returns");
+
+    WING_STORE_REL(&h->daemon_heartbeat, (uint64_t)0);
+    const int before = g_deviceListChanges.load();
+    Check(WaitDevices(h, false, 0, 6.0), "daemon gone: device hidden within 6 s");
+    Check(g_deviceListChanges.load() > before, "host told about the removal");
+
+    Check(WaitDevices(h, true, 1, 2.0), "daemon back: device published again");
+    devices = GetVec<AudioObjectID>(kAudioObjectPlugInObject, kAudioPlugInPropertyDeviceList);
+    Check(!devices.empty() && devices[0] == dev, "same device object");
+    Check(GetVec<AudioObjectID>(dev, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput)
+              .size() == 1,
+        "republished device still has its input stream");
+
+    shm_unlink(shmName);
+    std::printf("%s (%d failures)\n", g_fail ? "FAILED" : "ALL PASSED", g_fail);
+    return g_fail ? 1 : 0;
+}
+
+// Config for the classic checks: the device is listed without a daemon.
 std::string WriteConfig(uint32_t delay)
 {
     char path[] = "/tmp/wingsim_smoke_cfg_XXXXXX";
@@ -220,7 +290,8 @@ std::string WriteConfig(uint32_t delay)
                       "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
                       "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
                       "<plist version=\"1.0\"><dict><key>InputDelayFrames</key><integer>" +
-                      std::to_string(delay) + "</integer></dict></plist>\n";
+                      std::to_string(delay) +
+                      "</integer><key>AlwaysVisible</key><true/></dict></plist>\n";
     const bool ok = write(fd, xml.data(), xml.size()) == (ssize_t)xml.size();
     close(fd);
     return ok ? path : "";
@@ -231,18 +302,24 @@ std::string WriteConfig(uint32_t delay)
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: wing_driver_smoketest WingSimulator.driver [--delay N]\n");
+        std::fprintf(stderr,
+            "usage: wing_driver_smoketest WingSimulator.driver [--delay N | --presence]\n");
         return 2;
     }
     uint32_t wantDelay = WING_SHM_DEFAULT_INPUT_DELAY_FRAMES;
     std::string cfgPath;
+    bool presence = false;
     for (int i = 2; i < argc; i++) {
         if (std::string(argv[i]) == "--delay" && i + 1 < argc) {
             wantDelay = (uint32_t)std::strtoul(argv[++i], nullptr, 10);
-            cfgPath = WriteConfig(wantDelay);
-            Check(!cfgPath.empty(), "write config plist (InputDelayFrames " +
-                                        std::to_string(wantDelay) + ")");
+        } else if (std::string(argv[i]) == "--presence") {
+            presence = true;
         }
+    }
+    if (!presence) {
+        cfgPath = WriteConfig(wantDelay);
+        Check(!cfgPath.empty(), "write config plist (InputDelayFrames " +
+                                    std::to_string(wantDelay) + ", AlwaysVisible)");
     }
     // Never pick up the developer's real /Library/Preferences/Audio config.
     setenv("WINGSIM_CONFIG", cfgPath.empty() ? "/nonexistent/wingsim.plist" : cfgPath.c_str(), 1);
@@ -269,6 +346,7 @@ int main(int argc, char** argv)
     Check((*g_drv)->Initialize(g_drv, &g_host) == noErr, "Initialize");
     RunPendingChanges();
     if (!cfgPath.empty()) unlink(cfgPath.c_str()); // read once at load
+    if (presence) return RunPresence(shmName);
 
     auto devices = GetVec<AudioObjectID>(kAudioObjectPlugInObject, kAudioPlugInPropertyDeviceList);
     Check(devices.size() == 1, "one device");

@@ -22,6 +22,8 @@
 # Environment: VERIFY_SECONDS (xrun run length, default 60),
 #              VERIFY_BUFFERS (default "64 128 256").
 # The terminal app needs Microphone permission (wing_hal_probe captures input).
+# The driver config must have AlwaysVisible set (the script says how): by default the
+# device is hidden while no daemon is attached, and steps 2-4 and 8 run without one.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -76,6 +78,14 @@ if [ ! -d "$installed" ]; then echo "driver not installed: sudo driver/install.s
 (cd "$root" && cargo build --release -p wing-shm --examples) || { echo "cargo build failed"; exit 1; }
 if daemon_alive; then
     echo "a daemon is already attached to $shm (wing-sim / gain_client / wing_shm_client): stop it first"
+    exit 1
+fi
+# The device is hidden while no daemon is attached; the no-daemon steps (2-4) need it listed.
+if ! "$probe" --info >/dev/null 2>&1; then
+    echo "the Wing Simulator device is not listed (it is hidden while no daemon runs). For this script:"
+    echo "    sudo defaults write /Library/Preferences/Audio/com.wingsimulator.driver AlwaysVisible -bool true"
+    echo "    sudo launchctl kickstart -k system/com.apple.audio.coreaudiod"
+    echo "and afterwards 'sudo defaults delete /Library/Preferences/Audio/com.wingsimulator.driver AlwaysVisible' + the same restart."
     exit 1
 fi
 default_delay="$(awk '/#define WING_SHM_DEFAULT_INPUT_DELAY_FRAMES/{ sub(/u$/,"",$3); print $3 }' "$here/include/wing_shm.h")"

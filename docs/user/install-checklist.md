@@ -18,14 +18,16 @@ check. (Windows/Linux installs are command-line tools only: sections 6 and the R
 - [ ] `ls /Library/Audio/Plug-Ins/HAL/WingSimulator.driver` exists; `~/Applications/WingSimMenu.app` exists.
 
 ## 2. Driver
-- [ ] Audio MIDI Setup lists **Wing Simulator** (48 in / 48 out). If not: `sudo killall coreaudiod`, wait 5 s; still
-      missing: `log show --last 2m --predicate 'process == "coreaudiod"' | grep -i wing`.
-- [ ] Loopback self-check: open your DAW (next step) or, from a repo checkout, `driver/verify.sh` (no sudo;
-      Terminal needs Microphone permission) prints ALL PASSED.
+- [ ] The driver loaded: `log show --last 5m --predicate 'subsystem == "com.wingsimulator.driver"' | grep 'device'`
+      shows "device hidden (published while wing-sim runs)". Audio MIDI Setup does **not** list Wing Simulator yet:
+      the device only exists while wing-sim runs (step 3). Nothing in the log: `sudo killall coreaudiod`, wait 5 s.
+- [ ] Optional, from a repo checkout: `driver/verify.sh` (no sudo; Terminal needs Microphone permission) prints
+      ALL PASSED. It tests the driver without a daemon, so it first asks you to set `AlwaysVisible`.
 
 ## 3. App and daemon
 - [ ] Open `~/Applications/WingSimMenu.app` (right-click > Open if Gatekeeper complains). A menu-bar icon appears.
 - [ ] Menu > **Start wing-sim**: status becomes "wing-sim running"; audio shows the driver attached, 0 xruns.
+      Audio MIDI Setup now lists **Wing Simulator** (48 in / 48 out). **Stop wing-sim**: it disappears after ~3 s.
       The app works without the repo: it uses its bundled copy of the daemon (check `Contents/Resources/bin` contains
       `wing-sim`, `wing-render`, `wing-diff`).
 - [ ] `ls ~/.local/bin` shows `wing-sim`, `wing-render`, `wing-diff`, `wing-record-setup`.
@@ -52,7 +54,8 @@ check. (Windows/Linux installs are command-line tools only: sections 6 and the R
 - [ ] `wing-record-setup --dry-run` prints a USB patch (recording kit, see recording-workflow.md).
 
 ## 7. Uninstall (also test it)
-- [ ] Quit the menu-bar app, `./uninstall.sh` (answer `y` for the driver). The HAL folder no longer contains the driver
+- [ ] WingSimMenu > **Uninstall…** (confirm, then type your password into sudo in the Terminal window it opens), or
+      quit the menu-bar app and run `./uninstall.sh` (answer `y` for the driver). The HAL folder no longer contains the driver
       and Wing Simulator disappears from Audio MIDI Setup. Scenes in `~/Library/Application Support/WingSimulator` are kept
       unless `--purge-state`.
 
