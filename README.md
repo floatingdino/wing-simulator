@@ -63,7 +63,7 @@ The script downloads the release, checks it against the release's `SHA256SUMS.tx
 release's URL, or set `WINGSIM_VERSION`:
 
 ```bash
-curl -fsSL https://github.com/floatingdino/wing-simulator/releases/download/v0.3.0/get.sh | bash
+curl -fsSL https://github.com/floatingdino/wing-simulator/releases/download/v0.3.1/get.sh | bash
 ```
 
 Installer options go after `bash -s --` (macOS), for example `... | bash -s -- --no-driver`; see
