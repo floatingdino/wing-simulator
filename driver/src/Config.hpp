@@ -12,6 +12,11 @@
 // Keys:
 //   InputDelayFrames  frames the input is delayed behind the output so the
 //                     daemon has time to process (reported as input latency).
+//   AlwaysVisible     bool, default false. By default the device is published only
+//                     while a wing-sim daemon is attached (Driver.cpp, DevicePresence);
+//                     true keeps it listed without one, as a plain loopback device
+//                     (driver/verify.sh needs this for its no-daemon steps):
+//                       sudo defaults write ... AlwaysVisible -bool true
 #pragma once
 
 #include <cstdint>
@@ -24,6 +29,7 @@ namespace wingsim {
 struct DriverConfig
 {
     uint32_t inputDelayFrames = 0;
+    bool alwaysVisible = false;
     std::string source;  // file the values came from, or "default"
     std::string warning; // non-empty if the file was unreadable / a value was rejected
 };

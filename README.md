@@ -67,8 +67,10 @@ curl -fsSL https://github.com/floatingdino/wing-simulator/releases/download/v0.3
 ```
 
 Installer options go after `bash -s --` (macOS), for example `... | bash -s -- --no-driver`; see
-`install.sh --help`. **Uninstall** (macOS): `uninstall.sh` from the release zip (removes the app, tools
-and, after asking, the driver; scenes are kept unless `--purge-state`).
+`install.sh --help`. **Uninstall** (macOS): choose **Uninstall…** in the WingSimMenu menu (it stops
+wing-sim and opens Terminal, where `sudo` asks for your password to remove the driver), or run
+`uninstall.sh` from the release zip. Both remove the app, the tools and the audio driver; scenes are
+kept (`uninstall.sh --purge-state` moves them to the Trash).
 
 Prefer to do it by hand? Download the zip for your platform from the
 [releases page](https://github.com/floatingdino/wing-simulator/releases), unzip, and run
@@ -80,7 +82,9 @@ You also need WING-Edit **3.3.4** (on the same computer or the same network) and
 ## First run (macOS): a DAW + WING-Edit
 
 1. **Start the simulator.** Open WingSimMenu (menu-bar icon), choose **Start wing-sim**. The menu shows
-   "wing-sim running" and the audio status. (Command line alternative: `wing-sim`.)
+   "wing-sim running" and the audio status. (Command line alternative: `wing-sim`.) The **Wing
+   Simulator** audio device exists only while wing-sim runs: it appears when the daemon starts and
+   disappears a few seconds after it stops.
 2. **Point your DAW at the device.** In the DAW's audio settings choose **Wing Simulator** as input
    and output device, 48 kHz. (REAPER: Settings > Audio > Device, audio system CoreAudio.) The DAW
    now has 48 outputs and 48 inputs: output N is the console's **USB input N**, input N is the
@@ -195,8 +199,8 @@ run another instance without disturbing a live one (tests, scripts), give it pri
 | WING-Edit does not list the simulator | The daemon must be running (menu shows "running"). Same network/subnet as WING-Edit; allow incoming connections for `wing-sim` in the firewall prompt; no VPN capturing broadcasts. On one computer it works over loopback; with several network interfaces start it with `--ip A.B.C.D` of the one WING-Edit uses. |
 | WING-Edit refuses to connect or says the firmware is unsupported | WING-Edit 3.3.4 only talks to consoles reporting a compatible firmware. The simulator advertises `3.3.4-0-g0c2b9d4a:release` by default; change `--fw` only for another WING-Edit version (use that version's firmware string). |
 | "Lost connection! Auto reconnect is active." and it never reconnects | After the daemon restarts WING-Edit does not retry by itself: press OK, select the console again, SYNC DIRECTION = PC -> Mixer, CONNECT. Idle connections are dropped after 10 s of silence (WING-Edit keeps them alive). |
-| The DAW has no "Wing Simulator" device | The driver is not installed or macOS audio was not restarted: run the installer again (or `./install.sh --driver-only`), or check Audio MIDI Setup. See the install checklist. |
-| Silence from the DAW, meters flat, but the device is there | The daemon is not running or cannot attach to the driver: start it from the menu-bar app. With no daemon the driver is a plain loopback (output N returns on input N), which is also the safe fallback if the daemon stalls: audio crossfades to loopback and back when it recovers. |
+| The DAW has no "Wing Simulator" device | The device is only listed while wing-sim runs: start it from the menu-bar app first (some DAWs need their device list refreshed, or the device reselected after wing-sim was stopped). Still missing with wing-sim running: the driver is not installed or macOS audio was not restarted: run the installer again (or `./install.sh --driver-only`). See the install checklist. To keep the device listed without wing-sim (as a plain loopback): `sudo defaults write /Library/Preferences/Audio/com.wingsimulator.driver AlwaysVisible -bool true`, then `sudo launchctl kickstart -k system/com.apple.audio.coreaudiod`. |
+| Silence from the DAW, meters flat, but the device is there | The daemon stalled or cannot attach to the driver: check the menu-bar app's audio status and log. While the daemon is away the driver is a plain loopback (output N returns on input N): audio crossfades to loopback and back when it recovers, and the device disappears if the daemon stays away for more than a few seconds. |
 | Channels get no signal although the DAW plays | Check the scene's input patch: a channel only hears USB N if its main source, or its ALT source with the ALT switch on, is USB N. |
 | Everything is in channels 1 and 2 | The DAW's master/stereo output is going to hardware outputs 1/2; turn that off. |
 | Crackles, dropouts on the host output | Raise the extra latency in Host Output Routing (default 5 ms; try 10-20 ms) and the DAW's buffer to 128 or 256. The simulator adds one engine block (64 frames, 1.3 ms at 48 kHz) plus the driver's input delay (128 frames, reported to the DAW for recording compensation). `wing-sim --block 128` raises the engine block. xruns show in the menu status and `status.json`. |

@@ -83,6 +83,19 @@ DriverConfig LoadDriverConfig(uint32_t defaultInputDelay, uint32_t maxInputDelay
             cfg.inputDelayFrames = static_cast<uint32_t>(n);
         }
     }
+    if (CFTypeRef v = CFDictionaryGetValue(dict, CFSTR("AlwaysVisible"))) {
+        long long n = 0;
+        if (CFGetTypeID(v) == CFBooleanGetTypeID()) {
+            cfg.alwaysVisible = CFBooleanGetValue(static_cast<CFBooleanRef>(v));
+        } else if (ToInt(v, n)) {
+            cfg.alwaysVisible = n != 0;
+        } else {
+            if (!cfg.warning.empty()) {
+                cfg.warning += "; ";
+            }
+            cfg.warning += "AlwaysVisible: not a boolean, using default";
+        }
+    }
     CFRelease(plist);
     return cfg;
 }

@@ -96,3 +96,6 @@ add_test(NAME driver_smoketest
 # Same with a configured (non-default) input delay read from a config plist.
 add_test(NAME driver_smoketest_delay
   COMMAND wing_driver_smoketest $<TARGET_BUNDLE_DIR:${DRIVER_NAME}> --delay 96)
+# Default config: the device is published only while a daemon heartbeat is fresh.
+add_test(NAME driver_smoketest_presence
+  COMMAND wing_driver_smoketest $<TARGET_BUNDLE_DIR:${DRIVER_NAME}> --presence)

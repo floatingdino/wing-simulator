@@ -490,8 +490,8 @@ impl Dynamics {
                 }
                 let g = self.gain_step(0, l, rms);
                 let gr = self.st[0].gr_db;
-                for ch in 1..nch {
-                    self.st[ch].gr_db = gr;
+                for st in &mut self.st[1..nch] {
+                    st.gr_db = gr;
                 }
                 block_gr = block_gr.max(gr);
                 for (ch, buf) in io[..nch].iter_mut().enumerate() {

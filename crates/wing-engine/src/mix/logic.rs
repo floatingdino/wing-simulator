@@ -579,8 +579,8 @@ impl MixLogic {
             set(s.sololed, soloed[i] as i32);
             set(s.mute_led, muted[i] as i32);
         }
-        for k in 0..16 {
-            set(ids.dca_sololed[k], (dca_solo >> k & 1) as i32);
+        for (k, &led) in ids.dca_sololed.iter().enumerate() {
+            set(led, (dca_solo >> k & 1) as i32);
         }
         set(ids.stat, any_solo as i32);
         // (our own writes above re-trigger the hook once; the next refresh recomputes the same

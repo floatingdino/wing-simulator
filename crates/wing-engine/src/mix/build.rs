@@ -314,26 +314,26 @@ pub fn bind_mix_params(b: &mut ParamMapBuilder, nodes: &MixNodes) -> Result<(), 
             (format!("aux/{}", i - 39), &AUX_MIX)
         };
         b.bind_block(&p, node, block::INPUT_MIX, layout)?;
-        for m in 0..4 {
+        for (m, &dst) in nodes.main.iter().enumerate() {
             b.bind_block(
                 &format!("{p}/main/{}", m + 1),
-                nodes.main[m],
+                dst,
                 send_block(i),
                 &PRE_SEND,
             )?;
         }
-        for k in 0..16 {
+        for (k, &dst) in nodes.bus.iter().enumerate() {
             b.bind_block(
                 &format!("{p}/send/{}", k + 1),
-                nodes.bus[k],
+                dst,
                 send_block(i),
                 &MODE_SEND,
             )?;
         }
-        for k in 0..8 {
+        for (k, &dst) in nodes.mtx.iter().enumerate() {
             b.bind_block(
                 &format!("{p}/send/MX{}", k + 1),
-                nodes.mtx[k],
+                dst,
                 send_block(i),
                 &MODE_SEND,
             )?;
@@ -344,26 +344,26 @@ pub fn bind_mix_params(b: &mut ParamMapBuilder, nodes: &MixNodes) -> Result<(), 
         let src = 48 + j;
         b.bind_block(&p, nodes.bus[j], block::OWN, &OWN_MIX)?;
         bind_mix_strip(b, Strip::Bus(j as u8 + 1), nodes.bus[j])?;
-        for m in 0..4 {
+        for (m, &dst) in nodes.main.iter().enumerate() {
             b.bind_block(
                 &format!("{p}/main/{}", m + 1),
-                nodes.main[m],
+                dst,
                 send_block(src),
                 &PRE_SEND,
             )?;
         }
-        for k in 0..16 {
+        for (k, &dst) in nodes.bus.iter().enumerate() {
             b.bind_block(
                 &format!("{p}/send/{}", k + 1),
-                nodes.bus[k],
+                dst,
                 send_block(src),
                 &PRE_SEND,
             )?;
         }
-        for k in 0..8 {
+        for (k, &dst) in nodes.mtx.iter().enumerate() {
             b.bind_block(
                 &format!("{p}/send/MX{}", k + 1),
-                nodes.mtx[k],
+                dst,
                 send_block(src),
                 &PRE_SEND,
             )?;
@@ -373,23 +373,18 @@ pub fn bind_mix_params(b: &mut ParamMapBuilder, nodes: &MixNodes) -> Result<(), 
         let p = format!("main/{}", m + 1);
         b.bind_block(&p, nodes.main[m], block::OWN, &OWN_MIX)?;
         bind_mix_strip(b, Strip::Main(m as u8 + 1), nodes.main[m])?;
-        for k in 0..8 {
+        for (k, &dst) in nodes.mtx.iter().enumerate() {
             b.bind_block(
                 &format!("{p}/send/MX{}", k + 1),
-                nodes.mtx[k],
+                dst,
                 send_block(64 + m),
                 &PRE_SEND,
             )?;
         }
     }
-    for k in 0..8 {
-        b.bind_block(
-            &format!("mtx/{}", k + 1),
-            nodes.mtx[k],
-            block::OWN,
-            &OWN_MIX,
-        )?;
-        bind_mix_strip(b, Strip::Mtx(k as u8 + 1), nodes.mtx[k])?;
+    for (k, &dst) in nodes.mtx.iter().enumerate() {
+        b.bind_block(&format!("mtx/{}", k + 1), dst, block::OWN, &OWN_MIX)?;
+        bind_mix_strip(b, Strip::Mtx(k as u8 + 1), dst)?;
     }
     Ok(())
 }

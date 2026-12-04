@@ -18,7 +18,8 @@ Status:
 | Input (sim → DAW) | 1 stream × 48 ch, float32. Channel names `USB Out 1..48` (WING "USB out") |
 | Rates | 48000 (default), 44100. A rate change set on either the device or a stream format updates both streams and the shm header |
 | Input latency | Input delay D, configurable (default 128 frames; section 9), reported as the input stream latency. It is the daemon's processing window (section 4). Device latency and safety offsets are 0 |
-| Without daemon | Loopback: input(T) = output(T − D). A daemon that appears, stalls, crashes or restarts is crossfaded in/out (section 9) |
+| Visibility | Published only while a daemon heartbeat is fresh; removed from the plug-in's device list 3 s after the daemon goes away (`DevicePresence` in `Driver.cpp`, a 200 ms watcher thread; ctest `driver_smoketest_presence`). Config `AlwaysVisible` (bool) keeps it listed without a daemon |
+| Without daemon | While still listed (daemon outage under 3 s, or `AlwaysVisible`): loopback, input(T) = output(T − D). A daemon that appears, stalls, crashes or restarts is crossfaded in/out (section 9) |
 | IPC | POSIX shm `/wingsim.audio.v1` (3 MiB). Layout is in `driver/include/wing_shm.h` |
 
 Files:
