@@ -487,8 +487,8 @@ impl Vss3 {
         }
         let k = self.er_key();
         self.er_key = k;
-        for c in 0..2 {
-            self.tab[self.act][c] = er_table(k[0], k[1], k[2] == 1, c);
+        for (c, tab) in self.tab[self.act].iter_mut().enumerate() {
+            *tab = er_table(k[0], k[1], k[2] == 1, c);
         }
         self.xf = 0.0;
         self.fkey = [f32::NAN; 3];
@@ -524,8 +524,8 @@ impl Vss3 {
         if k != self.er_key && self.xf == 0.0 {
             self.er_key = k;
             let nxt = 1 - self.act;
-            for c in 0..2 {
-                self.tab[nxt][c] = er_table(k[0], k[1], k[2] == 1, c);
+            for (c, tab) in self.tab[nxt].iter_mut().enumerate() {
+                *tab = er_table(k[0], k[1], k[2] == 1, c);
             }
             self.xf = f32::MIN_POSITIVE;
         }

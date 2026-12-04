@@ -179,9 +179,9 @@ impl<const N: usize> Model for VintageReverb<N> {
         self.fs = sample_rate;
         let f = (self.spec.bandwidth_hz as f64).min(0.45 * sample_rate);
         // Butterworth 4th order: Q = 1/(2 cos(pi/8)), 1/(2 cos(3 pi/8))
-        for c in 0..2 {
-            self.bw[c][0] = Svf::new(SvfMode::Lowpass, sample_rate, f, 0.541_196, 0.0);
-            self.bw[c][1] = Svf::new(SvfMode::Lowpass, sample_rate, f, 1.306_563, 0.0);
+        for bw in &mut self.bw {
+            bw[0] = Svf::new(SvfMode::Lowpass, sample_rate, f, 0.541_196, 0.0);
+            bw[1] = Svf::new(SvfMode::Lowpass, sample_rate, f, 1.306_563, 0.0);
         }
         for s in [&mut self.in_g, &mut self.out_g, &mut self.xf] {
             s.set_time(GAIN_TAU_S, sample_rate);
