@@ -31,6 +31,9 @@ for tool in wing-sim wing-render wing-diff; do
         echo "build.sh: note: $ROOT/target/release/$tool not built; the app will look in target/release at run time" >&2
     fi
 done
+# The Uninstall… menu item runs this (the same script the release zip ships).
+cp "$ROOT/tools/dist/uninstall.sh" "$APP/Contents/Resources/uninstall.sh"
+chmod +x "$APP/Contents/Resources/uninstall.sh"
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || echo "build.sh: note: ad-hoc codesign failed" >&2
 for tool in wing-sim wing-render wing-diff; do
     [ -x "$APP/Contents/Resources/bin/$tool" ] && "$APP/Contents/Resources/bin/$tool" --version

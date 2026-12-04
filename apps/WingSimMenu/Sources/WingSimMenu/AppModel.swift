@@ -219,6 +219,56 @@ final class AppModel {
         NSWorkspace.shared.activateFileViewerSelecting([paths.stateDir])
     }
 
+    /// Ask, stop the daemon, hand the bundled `uninstall.sh` to Terminal (it removes this app, the
+    /// command-line tools and, with sudo, the audio driver) and quit.
+    func uninstall() {
+        guard let script = Uninstaller.findScript() else {
+            report("uninstall.sh not found in the app; run it from the release zip instead.", error: true)
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Uninstall Wing Simulator?"
+        alert.informativeText = """
+            This removes WingSimMenu, the command-line tools and the Wing Simulator audio driver. \
+            A Terminal window opens to finish: removing the driver asks for your administrator \
+            password and restarts macOS audio for a moment, so quit your DAW first. \
+            Your scenes and settings are kept.
+            """
+        alert.addButton(withTitle: "Uninstall")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let command: URL
+        do {
+            command = try Uninstaller.prepare(script: script,
+                                              appDir: Bundle.main.bundleURL.deletingLastPathComponent(),
+                                              stateDir: paths.stateDir)
+        } catch {
+            report("Uninstall failed: \(error.localizedDescription)", error: true)
+            return
+        }
+        busy = true
+        report("Uninstalling…")
+        let client = client, wasRunning = isRunning, child = child
+        Task {
+            if wasRunning {
+                _ = try? await client.request("quit")
+                for _ in 0..<50 where child?.isRunning == true {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            if child?.isRunning == true { child?.terminate() }
+            if NSWorkspace.shared.open(command) {
+                NSApp.terminate(nil)
+            } else {
+                busy = false
+                report("Could not open Terminal; run \(command.path(percentEncoded: false)) yourself.", error: true)
+            }
+        }
+    }
+
     private func report(_ text: String, error: Bool = false) {
         message = text
         isError = error

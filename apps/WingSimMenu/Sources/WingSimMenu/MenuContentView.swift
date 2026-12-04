@@ -39,6 +39,9 @@ struct MenuContentView: View {
             }
             Divider()
             HStack {
+                Button("Uninstall…") { model.uninstall() }
+                    .disabled(model.busy)
+                    .help("Remove WingSimMenu, the command-line tools and the audio driver")
                 Spacer()
                 Button("Quit WingSimMenu") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")

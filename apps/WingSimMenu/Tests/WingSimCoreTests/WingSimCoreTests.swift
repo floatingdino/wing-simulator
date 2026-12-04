@@ -229,6 +229,43 @@ func tempDir(_ tag: String) throws -> URL {
     }
 }
 
+@Suite struct UninstallerTests {
+    @Test func `shell quoting`() {
+        #expect(Uninstaller.shellQuote("/a b/c") == "'/a b/c'")
+        #expect(Uninstaller.shellQuote("it's") == "'it'\\''s'")
+    }
+
+    @Test func `prepared command dry-runs the repo's uninstall script`() throws {
+        let tmp = try tempDir("un inst's")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let appDir = tmp.appending(path: "My Apps", directoryHint: .isDirectory)
+        let command = try Uninstaller.prepare(
+            script: repoRoot.appending(path: "tools/dist/uninstall.sh"),
+            appDir: appDir, stateDir: tmp.appending(path: "state", directoryHint: .isDirectory), tmp: tmp)
+        #expect(command.lastPathComponent == Uninstaller.commandName)
+        #expect(FileManager.default.isExecutableFile(atPath: command.path(percentEncoded: false)))
+
+        let p = Process()
+        p.executableURL = command
+        p.arguments = ["--dry-run", "--bin-dir", tmp.appending(path: "bin").path(percentEncoded: false)]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = out
+        p.standardInput = FileHandle.nullDevice
+        try p.run()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        #expect(p.terminationStatus == 0, "\(text)")
+        #expect(text.contains("[dry-run] rm -rf \(appDir.path(percentEncoded: false))WingSimMenu.app")
+            || text.contains("[dry-run] rm -rf \(appDir.path(percentEncoded: false))/WingSimMenu.app"), "\(text)")
+        #expect(text.contains("-- done"))
+        // never the real thing from a test
+        #expect(!text.contains("Password"))
+        // the wrapper cleans up its own folder
+        #expect(!FileManager.default.fileExists(atPath: command.path(percentEncoded: false)))
+    }
+}
+
 @Suite struct ControlClientTests {
     @Test func `reply parsing`() throws {
         #expect(try ControlClient.parseReply("ok saved 12 bytes\n") == "saved 12 bytes")
